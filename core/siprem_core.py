@@ -8,6 +8,15 @@ from .promethee import run_fuzzy_promethee_full, rank_from_net_flow
 from .classification import key_by_majority, classify_requirements_kmeans
 from .fuzzy_numbers import defuzz_coa
 
+# Fluxos iguais até esta casa decimal são empate. Sem isso, resíduos de ponto
+# flutuante (~1e-16) separam requisitos com avaliações idênticas.
+FLOW_DECIMALS = 10
+
+
+def round_flow(x):
+    """Remove o resíduo numérico dos fluxos defuzzificados (e o -0.0)."""
+    return np.round(np.asarray(x, dtype=float), FLOW_DECIMALS) + 0.0
+
 
 def build_fuzzy_matrix(data_numeric):
     data_numeric = np.asarray(data_numeric, dtype=float)
@@ -85,9 +94,9 @@ def run_siprem(evaluations, weights_fuzzy_individual, random_state=0,
 
         out = run_fuzzy_promethee_full(F_e, w_e, CRIT_DIR, PREF_TYPES, q_vals, p_vals)
 
-        phi_plus_exp[:, e] = out["phi_plus"]
-        phi_minus_exp[:, e] = out["phi_minus"]
-        phi_net_exp[:, e] = out["phi_net"]
+        phi_plus_exp[:, e] = round_flow(out["phi_plus"])
+        phi_minus_exp[:, e] = round_flow(out["phi_minus"])
+        phi_net_exp[:, e] = round_flow(out["phi_net"])
         phi_plus_fuzzy_exp[:, :, e] = out["phi_plus_fuzzy"]
         phi_minus_fuzzy_exp[:, :, e] = out["phi_minus_fuzzy"]
         phi_net_fuzzy_exp[:, :, e] = out["phi_net_fuzzy"]
@@ -97,6 +106,7 @@ def run_siprem(evaluations, weights_fuzzy_individual, random_state=0,
         phi_plus_fuzzy_exp, phi_minus_fuzzy_exp, phi_net_fuzzy_exp
     )
     plus_fuzzy, minus_fuzzy, net_fuzzy, plus, minus, net = agg
+    plus, minus, net = round_flow(plus), round_flow(minus), round_flow(net)
 
     key_idx = key_by_majority(impact_matrix, SCALE_MAX[0])
     categories, km_labels, centroids, group_names = classify_requirements_kmeans(
