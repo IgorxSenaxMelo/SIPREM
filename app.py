@@ -39,6 +39,25 @@ def _stretch():
 STRETCH = _stretch()
 
 
+# ---------------------------------------------------------------- empates
+TIE_DECIMALS = 10  # fluxos iguais até esta casa decimal são tratados como empate
+
+
+def rank_with_ties(phi_net):
+    """Posições (1 = maior fluxo) por coluna; empatados recebem a posição média, como o tiedrank do MATLAB.
+
+    O arredondamento evita que resíduos de ponto flutuante (~1e-16) separem requisitos
+    com avaliações idênticas.
+    """
+    phi = np.round(np.asarray(phi_net, dtype=float), TIE_DECIMALS)
+    return pd.DataFrame(phi).rank(method="average", ascending=False).to_numpy()
+
+
+def fmt_pos(value):
+    """Posição sem truncar empates: 26.5 -> '26,5'; 5.0 -> '5'."""
+    return f"{float(value):g}".replace(".", ",")
+
+
 # ---------------------------------------------------------------- cálculo (com cache)
 @st.cache_data(show_spinner=False, max_entries=8)
 def run_pipeline(req_bytes, fahp_bytes, q_vals, p_vals, alert_threshold, seed):
@@ -55,6 +74,7 @@ def run_pipeline(req_bytes, fahp_bytes, q_vals, p_vals, alert_threshold, seed):
         data["evaluations"], fahp["w_fuzzy_individual"], random_state=int(seed),
         q_vals=list(q_vals), p_vals=list(p_vals), alert_threshold=int(alert_threshold),
     )
+    result["rank_experts"] = rank_with_ties(result["phi_net_experts"])
     return data, fahp, result, warnings
 
 
@@ -240,13 +260,13 @@ with tab_rank:
         st.info("Nenhum requisito com os filtros atuais.")
     else:
         opts = view.index.tolist()
-        fmt = lambda i: f"#{int(view.loc[i, 'Rank'])} — {req_labels([view.loc[i, 'Requisito']])[0]} — {str(view.loc[i, 'Descricao'])[:70]}"
+        fmt = lambda i: f"#{fmt_pos(view.loc[i, 'Rank'])} — {req_labels([view.loc[i, 'Requisito']])[0]} — {str(view.loc[i, 'Descricao'])[:70]}"
         sel = st.selectbox("Escolha um requisito", opts, format_func=fmt)
         row = view.loc[sel]
         j = data["ids"].index(row["Requisito"])
 
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Posição", int(row["Rank"]))
+        m1.metric("Posição", fmt_pos(row["Rank"]))
         m2.metric("Classe", row["Categoria"])
         m3.metric("Φ líquido", f"{row['Phi_Liquido']:.4f}")
         m4.metric("Classe incerta", "Sim" if row["Classe_incerta"] else "Não")
@@ -260,7 +280,7 @@ with tab_rank:
         by_exp = pd.DataFrame({
             "Especialista": result["expert_names"],
             "Impacto": result["impact_matrix"][j].astype(int),
-            "Posição": result["rank_experts"][j].astype(int),
+            "Posição": [fmt_pos(v) for v in result["rank_experts"][j]],
             "Classe": result["categories_experts"][j],
             "Φ líquido": result["phi_net_experts"][j],
         })
