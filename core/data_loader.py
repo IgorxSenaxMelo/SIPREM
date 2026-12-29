@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from .fahp import group_weights_from_reference_rows, saaty_linguistic2num
+from .i18n import LEVEL_LABELS, Msg
 
 
 CRITERIA = [
@@ -74,36 +75,31 @@ def _raise_if_errors(errors):
     if errors:
         shown = errors[:MAX_REPORTED_ERRORS]
         if len(errors) > MAX_REPORTED_ERRORS:
-            shown.append(f"... e mais {len(errors) - MAX_REPORTED_ERRORS} problema(s).")
+            shown.append(Msg("e_more", n=len(errors) - MAX_REPORTED_ERRORS))
         raise InputValidationError(shown)
+
+
+# Níveis aceitos nas planilhas, em português e em inglês.
+_LEVELS = {name.lower(): i + 1 for names in LEVEL_LABELS.values() for i, name in enumerate(names)}
+_LEVELS["medio"] = 4
 
 
 def linguistic2num(x):
     if x is None or (isinstance(x, float) and np.isnan(x)) or (not isinstance(x, str) and pd.isna(x)):
-        raise ValueError("célula vazia")
+        raise ValueError(Msg("e_empty"))
 
     if isinstance(x, (int, float, np.integer, np.floating)):
         if not np.isfinite(float(x)):
-            raise ValueError("valor NaN/inf")
+            raise ValueError(Msg("e_nan"))
         v = float(x)
         if v < SCALE_MIN[0] or v > SCALE_MAX[0]:
-            raise ValueError(f"valor numérico {v:g} fora da escala 1–7")
+            raise ValueError(Msg("e_range", v=f"{v:g}"))
         return v
 
-    s = str(x).strip().lower()
-    mapping = {
-        "muito alto": 7,
-        "alto": 6,
-        "moderadamente alto": 5,
-        "médio": 4,
-        "medio": 4,
-        "moderadamente baixo": 3,
-        "baixo": 2,
-        "muito baixo": 1,
-    }
-    if s not in mapping:
-        raise ValueError(f"valor linguístico desconhecido: {x!r}")
-    return mapping[s]
+    s = " ".join(str(x).split()).lower()
+    if s not in _LEVELS:
+        raise ValueError(Msg("e_ling", v=repr(x)))
+    return _LEVELS[s]
 
 
 def fuzzify_by_scale(val, scale_max):
@@ -120,7 +116,7 @@ def read_expert_workbook(path):
     expert_sheets, ignored, fallback = select_expert_sheets(xls.sheet_names)
 
     if not expert_sheets:
-        raise InputValidationError(["Nenhuma aba de especialista foi encontrada."])
+        raise InputValidationError([Msg("e_no_sheet")])
 
     errors = []
     evaluations = {}
@@ -133,8 +129,7 @@ def read_expert_workbook(path):
 
         if df.shape[1] < 2 + len(CRITERIA):
             errors.append(
-                f"Aba '{sheet}': são necessárias pelo menos {2 + len(CRITERIA)} colunas "
-                f"(ID, descrição e {len(CRITERIA)} critérios); encontradas {df.shape[1]}."
+                Msg("e_cols", s=sheet, need=2 + len(CRITERIA), k=len(CRITERIA), got=df.shape[1])
             )
             continue
 
@@ -142,7 +137,7 @@ def read_expert_workbook(path):
         df = df.dropna(how="all").reset_index(drop=True)
 
         if df.shape[0] < 2:
-            errors.append(f"Aba '{sheet}': são necessários pelo menos 2 requisitos.")
+            errors.append(Msg("e_rows", s=sheet))
             continue
 
         current_ids = df.iloc[:, 0].tolist()
@@ -150,12 +145,12 @@ def read_expert_workbook(path):
 
         for i, rid in enumerate(current_ids):
             if pd.isna(rid):
-                errors.append(f"Aba '{sheet}', linha {i + 2}: ID do requisito vazio.")
+                errors.append(Msg("e_id", s=sheet, row=i + 2))
 
         if len(set(map(str, current_ids))) != len(current_ids):
             dup = pd.Series(current_ids).astype(str)
             dup = sorted(set(dup[dup.duplicated()]))[:5]
-            errors.append(f"Aba '{sheet}': IDs duplicados (ex.: {', '.join(dup)}).")
+            errors.append(Msg("e_dup", s=sheet, ids=", ".join(dup)))
 
         if ids is None:
             ids = current_ids
@@ -164,14 +159,12 @@ def read_expert_workbook(path):
         elif current_ids != ids:
             if len(current_ids) != len(ids):
                 errors.append(
-                    f"Aba '{sheet}': {len(current_ids)} requisitos, mas a primeira aba "
-                    f"tem {len(ids)}."
+                    Msg("e_count", s=sheet, a=len(current_ids), b=len(ids))
                 )
             else:
                 k = next(i for i, (a, b) in enumerate(zip(current_ids, ids)) if a != b)
                 errors.append(
-                    f"Aba '{sheet}', linha {k + 2}: ID {current_ids[k]!r} difere da "
-                    f"primeira aba ({ids[k]!r}). Todas as abas devem ter os mesmos IDs na mesma ordem."
+                    Msg("e_diff", s=sheet, row=k + 2, a=repr(current_ids[k]), b=repr(ids[k]))
                 )
 
         numeric = np.full((df.shape[0], len(CRITERIA)), np.nan, dtype=float)
@@ -181,8 +174,7 @@ def read_expert_workbook(path):
                     numeric[i, k] = linguistic2num(df.iat[i, 2 + k])
                 except ValueError as exc:
                     errors.append(
-                        f"Aba '{sheet}', linha {i + 2} (requisito {current_ids[i]}), "
-                        f"coluna '{CRITERIA[k]}': {exc}."
+                        Msg("e_cell", s=sheet, row=i + 2, rid=current_ids[i], c=CRITERIA[k], err=exc.args[0])
                     )
         evaluations[sheet] = numeric
 
@@ -207,7 +199,7 @@ def read_fahp_workbook(path):
     expert_sheets, ignored, fallback = select_expert_sheets(xls.sheet_names)
 
     if not expert_sheets:
-        raise InputValidationError(["Nenhuma aba de especialista foi encontrada na planilha FAHP."])
+        raise InputValidationError([Msg("e_no_sheet_fahp")])
 
     errors = []
     rows = []
@@ -215,8 +207,7 @@ def read_fahp_workbook(path):
         df = pd.read_excel(path, sheet_name=sheet, header=None)
         if df.shape[0] < 4 or df.shape[1] < 1 + len(CRITERIA):
             errors.append(
-                f"Aba FAHP '{sheet}': a linha 4 (B4:F4) com os {len(CRITERIA)} julgamentos "
-                f"de referência não foi encontrada."
+                Msg("e_fahp_row", s=sheet, k=len(CRITERIA))
             )
             continue
         row = df.iloc[3, 1:1 + len(CRITERIA)].tolist()  # B4:F4
@@ -224,9 +215,9 @@ def read_fahp_workbook(path):
             try:
                 v = saaty_linguistic2num(cell)
                 if not (1 <= v <= 9):
-                    raise ValueError(f"valor {v:g} fora da escala de Saaty 1–9")
+                    raise ValueError(Msg("e_saaty_range", v=f"{v:g}"))
             except ValueError as exc:
-                errors.append(f"Aba FAHP '{sheet}', célula {chr(ord('B') + k)}4: {exc}.")
+                errors.append(Msg("e_fahp_cell", s=sheet, cell=f"{chr(ord('B') + k)}4", err=exc.args[0]))
         rows.append(row)
 
     _raise_if_errors(errors)
@@ -252,11 +243,8 @@ def align_fahp_to_data(data, fahp):
     n_fahp = len(fahp["sheets"])
 
     if n_data != n_fahp:
-        raise InputValidationError([
-            f"A planilha de avaliações tem {n_data} especialista(s) "
-            f"({', '.join(data['sheets'])}), mas a planilha FAHP tem {n_fahp} "
-            f"({', '.join(fahp['sheets'])}). Os dois arquivos precisam ter os mesmos especialistas."
-        ])
+        raise InputValidationError([Msg("e_experts", a=n_data, an=", ".join(data["sheets"]),
+                                        b=n_fahp, bn=", ".join(fahp["sheets"]))])
 
     warnings = []
     names_data = [_norm_name(s) for s in data["sheets"]]
@@ -268,16 +256,12 @@ def align_fahp_to_data(data, fahp):
     if sorted(names_data) == sorted(names_fahp):
         order = [names_fahp.index(n) for n in names_data]
         aligned = dict(fahp)
+        aligned["reference_values"] = fahp["reference_values"][order]
         aligned["w_fuzzy_individual"] = fahp["w_fuzzy_individual"][:, :, order]
         aligned["w_crisp_individual"] = fahp["w_crisp_individual"][:, order]
         aligned["sheets"] = [fahp["sheets"][i] for i in order]
-        warnings.append("As abas dos especialistas estavam em ordens diferentes nas duas "
-                        "planilhas; os pesos FAHP foram reordenados pelo nome da aba.")
+        warnings.append(Msg("w_reorder"))
         return aligned, warnings
 
-    warnings.append(
-        "Os nomes das abas de especialistas diferem entre as planilhas "
-        f"({', '.join(data['sheets'])} × {', '.join(fahp['sheets'])}). "
-        "Os pesos FAHP foram associados às avaliações pela POSIÇÃO das abas."
-    )
+    warnings.append(Msg("w_names", an=", ".join(data["sheets"]), bn=", ".join(fahp["sheets"])))
     return fahp, warnings

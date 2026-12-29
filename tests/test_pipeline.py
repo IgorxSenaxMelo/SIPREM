@@ -110,3 +110,17 @@ def test_analysis_and_exports(loaded):
     assert class_uncertainty(r)["Classe_incerta"].dtype == bool
     assert len(build_excel(data, r, fahp)) > 1000
     assert "Relatório SiPREM" in build_html_report(data, r, fahp)
+
+
+def test_identical_evaluations_get_the_same_rank():
+    """Requisitos com avaliações idênticas devem empatar (posição média), sem resíduo numérico."""
+    rng = np.random.default_rng(7)
+    base = rng.integers(1, 8, size=(8, 5)).astype(float)
+    ev = {"E1": np.repeat(base, 4, axis=0)[rng.permutation(32)]}
+    w = np.array([[0.31, 0.37, 0.43, 0.51], [0.11, 0.13, 0.17, 0.19], [0.07, 0.11, 0.13, 0.17],
+                  [0.13, 0.17, 0.19, 0.23], [0.07, 0.09, 0.11, 0.13]])[:, :, None]
+    r = run_siprem(ev, w)
+    for row in np.unique(ev["E1"], axis=0):
+        same = np.all(ev["E1"] == row, axis=1)
+        assert len(set(r["rank_experts"][same, 0])) == 1
+        assert len(set(r["rank_siprem"][same])) == 1

@@ -6,11 +6,10 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
-from .data_loader import CRITERIA
+from .i18n import criteria_labels, fmt_num, t
 from .promethee import promethee_i_relations, rankdata_average
 
 CLASS_ORDER = ["Key", "Grupo 1", "Grupo 2", "Grupo 3"]
-CLASS_SHORT = {"Key": "Key", "Grupo 1": "G1", "Grupo 2": "G2", "Grupo 3": "G3"}
 CLASS_CODE = {c: i for i, c in enumerate(CLASS_ORDER)}
 
 
@@ -19,14 +18,25 @@ def req_labels(ids):
     return [str(x) if str(x).upper().startswith("R") else f"R{x}" for x in ids]
 
 
+def fmt_pos(value, lang="pt"):
+    """Posição sem truncar empates: 26.5 -> '26,5' (pt) ou '26.5' (en); 5.0 -> '5'."""
+    return fmt_num(value, lang)
+
+
+def rank_column(ranks):
+    """Inteiros quando não há posição média; caso contrário mantém o decimal do empate."""
+    r = np.asarray(ranks, dtype=float)
+    return r.astype(int) if np.all(r == np.round(r)) else r
+
+
 def paginate(n_items, per_page):
     """Divide 0..n_items-1 em páginas. Retorna lista de (inicio, fim_exclusivo)."""
     per_page = max(1, int(per_page))
     return [(s, min(s + per_page, n_items)) for s in range(0, n_items, per_page)]
 
 
-def page_label(start, end):
-    return f"Posições {start + 1} a {end}"
+def page_label(start, end, lang="pt"):
+    return t("range_label", lang, a=start + 1, b=end)
 
 
 def class_codes(categories):
@@ -111,7 +121,7 @@ def agreement_matrices(result):
 # Explicação por requisito
 # ---------------------------------------------------------------------------
 
-def criterion_contributions(result, weights_crisp):
+def criterion_contributions(result, weights_crisp, lang="pt"):
     """Contribuição aproximada de cada critério ao fluxo líquido.
 
     contribuição_k = peso defuzzificado do critério k × fluxo líquido unicritério k
@@ -120,7 +130,7 @@ def criterion_contributions(result, weights_crisp):
     """
     w = np.asarray(weights_crisp, dtype=float).reshape(1, -1)
     contrib = result["unicriterion_net"] * w
-    return pd.DataFrame(contrib, columns=CRITERIA)
+    return pd.DataFrame(contrib, columns=criteria_labels(lang))
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +191,7 @@ def divergence_text(result, ids):
 def build_ranking_table(data, result, margin_pct=0.10):
     unc = class_uncertainty(result, margin_pct)
     df = pd.DataFrame({
-        "Rank": result["rank_siprem"].astype(int),
+        "Rank": rank_column(result["rank_siprem"]),
         "Requisito": data["ids"],
         "Descricao": data["descriptions"],
         "Categoria": result["categories"],
@@ -199,3 +209,46 @@ def relations_dataframe(data, result):
     rel = promethee_i_relations(result["phi_plus"], result["phi_minus"])
     labels = req_labels(data["ids"])
     return pd.DataFrame(rel, index=labels, columns=labels)
+
+
+# ---------------------------------------------------------------------------
+# Tabelas das análises de robustez
+# ---------------------------------------------------------------------------
+
+def monte_carlo_table(data, mc):
+    """Uma linha por requisito, na ordem da probabilidade de KEY, G1, G2 e G3."""
+    p = mc["class_prob"]
+    df = pd.DataFrame({
+        "Requisito": data["ids"],
+        "Prob_Key": p[:, 0], "Prob_G1": p[:, 1], "Prob_G2": p[:, 2], "Prob_G3": p[:, 3],
+        "Posicao_media": mc["rank_mean"], "Posicao_P05": mc["rank_p05"], "Posicao_P95": mc["rank_p95"],
+        "Phi_medio": mc["phi_mean"], "Phi_dp": mc["phi_std"],
+    })
+    return df.iloc[monte_carlo_order(mc)].reset_index(drop=True)
+
+
+def monte_carlo_order(mc):
+    p = np.round(mc["class_prob"], 6)
+    return np.lexsort((-p[:, 2], -p[:, 1], -p[:, 0]))
+
+
+def leave_one_out_table(loo):
+    return pd.DataFrame([{
+        "Removido": x["expert"], "Spearman": x["spearman"], "Desloc_medio": x["mean_shift"],
+        "Desloc_max": x["max_shift"], "Top_mantidos": f"{x['top_kept']}/{x['top_n']}",
+        "N_KEY": x["n_key"], "Mudancas_classe": x["class_changes"],
+    } for x in loo])
+
+
+def leave_one_out_changes(data, result, item):
+    """Requisitos que mudam de posição ou de classe quando o especialista é retirado."""
+    before, after = np.asarray(result["rank_siprem"]), np.asarray(item["rank"])
+    cat_b, cat_a = np.asarray(result["categories"]), np.asarray(item["categories"])
+    idx = np.flatnonzero((before != after) | (cat_b != cat_a))
+    idx = idx[np.argsort(before[idx], kind="stable")]
+    return pd.DataFrame({
+        "Requisito": [data["ids"][i] for i in idx],
+        "Descricao": [data["descriptions"][i] for i in idx],
+        "Posicao_antes": before[idx], "Posicao_depois": after[idx],
+        "Classe_antes": cat_b[idx], "Classe_depois": cat_a[idx],
+    })

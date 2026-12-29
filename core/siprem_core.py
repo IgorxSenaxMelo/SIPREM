@@ -3,7 +3,10 @@
 from __future__ import annotations
 import numpy as np
 
-from .data_loader import CRIT_DIR, PREF_TYPES, SCALE_MAX, fuzzify_by_scale
+from .data_loader import (
+    CRIT_DIR, CRITERIA, PREF_TYPES, SCALE_MAX, InputValidationError, fuzzify_by_scale,
+)
+from .i18n import Msg
 from .promethee import run_fuzzy_promethee_full, rank_from_net_flow
 from .classification import key_by_majority, classify_requirements_kmeans
 from .fuzzy_numbers import defuzz_coa
@@ -50,12 +53,13 @@ _thresholds = default_thresholds   # compatibilidade com o código anterior
 
 
 def run_siprem(evaluations, weights_fuzzy_individual, random_state=0,
-               q_vals=None, p_vals=None, alert_threshold=3):
+               q_vals=None, p_vals=None, alert_threshold=3, key_threshold=0.5):
     """Executa FAHP (pesos já calculados) + Fuzzy PROMETHEE + classificação.
 
     q_vals/p_vals: limiares de indiferença/preferência por critério (padrão: o
     mesmo do MATLAB). alert_threshold: diferença mínima de impacto entre
-    especialistas para sinalizar divergência.
+    especialistas para sinalizar divergência. key_threshold: proporção mínima de
+    especialistas com impacto máximo para o requisito ser KEY.
     """
     expert_names = list(evaluations.keys())
     n_exp = len(expert_names)
@@ -74,7 +78,7 @@ def run_siprem(evaluations, weights_fuzzy_individual, random_state=0,
     p_vals = list(d_p if p_vals is None else p_vals)
     for k in range(n_crit):
         if PREF_TYPES[k] in (4, 5) and q_vals[k] > p_vals[k]:
-            raise ValueError(f"Critério {k + 1}: o limiar q ({q_vals[k]}) não pode ser maior que p ({p_vals[k]}).")
+            raise InputValidationError([Msg("e_qp", c=CRITERIA[k], q=q_vals[k], p=p_vals[k])])
 
     phi_plus_exp = np.zeros((n_req, n_exp))
     phi_minus_exp = np.zeros((n_req, n_exp))
@@ -108,7 +112,7 @@ def run_siprem(evaluations, weights_fuzzy_individual, random_state=0,
     plus_fuzzy, minus_fuzzy, net_fuzzy, plus, minus, net = agg
     plus, minus, net = round_flow(plus), round_flow(minus), round_flow(net)
 
-    key_idx = key_by_majority(impact_matrix, SCALE_MAX[0])
+    key_idx = key_by_majority(impact_matrix, SCALE_MAX[0], key_threshold)
     categories, km_labels, centroids, group_names = classify_requirements_kmeans(
         net, key_idx, random_state=random_state
     )
@@ -146,6 +150,7 @@ def run_siprem(evaluations, weights_fuzzy_individual, random_state=0,
         "impact_spread": impact_spread,
         "divergence_alert": impact_spread >= alert_threshold,
         "alert_threshold": alert_threshold,
+        "key_threshold": float(key_threshold),
         "unicriterion_net_experts": uni_net_exp,
         "unicriterion_net": uni_net_exp.mean(axis=2),
         "key_indices": key_idx,

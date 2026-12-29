@@ -68,9 +68,9 @@ def classify_requirements_kmeans(phi_vec, key_idx, random_state=0):
     return cat, idx_full, centers[ord_c], [f"Grupo {i}" for i in range(1, k+1)]
 
 
-def key_by_majority(impacto_individual, scale_max=7):
-    """KEY: pelo menos 50% dos especialistas deram impacto máximo."""
+def key_by_majority(impacto_individual, scale_max=7, threshold=0.5):
+    """KEY: pelo menos `threshold` (padrão 50%) dos especialistas deram impacto máximo."""
     impacto = np.asarray(impacto_individual, dtype=float)
     return np.where(
-        np.sum(impacto == scale_max, axis=1) / impacto.shape[1] >= 0.5
+        np.sum(impacto == scale_max, axis=1) / impacto.shape[1] >= threshold - 1e-9
     )[0]

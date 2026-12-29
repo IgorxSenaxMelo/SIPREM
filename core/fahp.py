@@ -4,18 +4,11 @@ from __future__ import annotations
 import numpy as np
 
 from .fuzzy_numbers import trap_add, trap_inv, trap_mul_positive, defuzz_coa
+from .i18n import SAATY_LABELS, Msg
 
-SAATY_MAP = {
-    "igual importância": 1,
-    "fracamente mais importante": 2,
-    "moderadamente mais importante": 3,
-    "moderadamente a fortemente mais importante": 4,
-    "fortemente mais importante": 5,
-    "fortemente a muito fortemente mais importante": 6,
-    "muito fortemente mais importante": 7,
-    "muito fortemente a extremamente mais importante": 8,
-    "extremamente mais importante": 9,
-}
+# Termos aceitos nas planilhas, em português e em inglês.
+SAATY_MAP = {name.lower(): i + 1 for names in SAATY_LABELS.values() for i, name in enumerate(names)}
+SAATY_MAP.update({"equally important": 1, "equal": 1, "slightly more important": 2})
 
 FAHP_SCALE = np.array([
     [1.0, 1.0, 1.0, 1.0],
@@ -32,19 +25,19 @@ FAHP_SCALE = np.array([
 
 def saaty_linguistic2num(x):
     if x is None:
-        raise ValueError("Valor vazio ou missing encontrado na planilha.")
+        raise ValueError(Msg("e_empty"))
 
     if isinstance(x, (int, float, np.integer, np.floating)):
         if not np.isfinite(float(x)):
-            raise ValueError("Valor NaN/inf encontrado na planilha.")
+            raise ValueError(Msg("e_nan"))
         return float(x)
 
-    s = str(x).strip().lower()
+    s = " ".join(str(x).split()).lower()
     if not s:
-        raise ValueError("Valor vazio encontrado na planilha.")
+        raise ValueError(Msg("e_empty"))
 
     if s not in SAATY_MAP:
-        raise ValueError(f"Escala Saaty não reconhecida: {x!r}")
+        raise ValueError(Msg("e_saaty", v=repr(x)))
     return float(SAATY_MAP[s])
 
 
@@ -129,6 +122,7 @@ def group_weights_from_reference_rows(rows):
     group_crisp = group_crisp / np.sum(group_crisp)
 
     return {
+        "reference_values": np.array([[saaty_linguistic2num(x) for x in row] for row in rows], dtype=float),
         "w_fuzzy_group": group_fuzzy,
         "w_crisp_group": group_crisp,
         "w_fuzzy_individual": individual_fuzzy,
